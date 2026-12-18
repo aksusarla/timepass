@@ -14,7 +14,7 @@
 // The site downloads one small file per language only when a game needs it.
 // Errors stop the build (so a bad sheet edit never reaches players);
 // warnings are printed for the Data Team.
-import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { readTable } from "./lib/csv.mjs";
 
@@ -46,6 +46,41 @@ const REQUIRED = ["movie_code", "language", "status", "title_roman", "year", "he
 const STATUS_VALUES = new Set(["draft", "in review", "verified", "retired"]);
 const movies = read("data/content-bank/movies.csv");
 if (!movies) errors.push("data/content-bank/movies.csv is missing");
+
+// Preview mode (npm run content:preview): also load the rows waiting in
+// supabase/imports and apply the edits waiting in supabase/updates, the same
+// way the Import movies and Update movies workflows would. It checks those
+// files before anyone runs the workflows, and lets you play the bigger bank
+// locally. The live build never does this: players only get what is synced.
+const preview = process.env.CONTENT_PREVIEW_PENDING === "1";
+if (preview && movies) {
+  const pending = (dir) =>
+    existsSync(join(ROOT, dir))
+      ? readdirSync(join(ROOT, dir)).filter((f) => f.endsWith(".csv")).sort().map((f) => `${dir}/${f}`)
+      : [];
+  const byCode = new Map(movies.map((m) => [m.movie_code, m]));
+  let added = 0;
+  for (const file of pending("supabase/imports")) {
+    for (const row of read(file)) {
+      if (byCode.has(row.movie_code)) continue; // the import skips codes that already exist
+      const m = { ...row, status: row.status || "draft" };
+      movies.push(m);
+      byCode.set(m.movie_code, m);
+      added++;
+    }
+  }
+  let updated = 0;
+  for (const file of pending("supabase/updates")) {
+    for (const e of read(file)) {
+      const m = byCode.get(e.movie_code);
+      if (!m) continue;
+      for (const c of ["difficulty", "family_safe"]) if (e[c]) m[c] = e[c];
+      for (const c of ["wikidata_id", "title_native", "source_url", "aliases"]) if (e[c] && !m[c]) m[c] = e[c];
+      updated++;
+    }
+  }
+  warnings.push(`Preview: added ${added} films from supabase/imports and applied ${updated} edits from supabase/updates (not live)`);
+}
 
 const langCodes = new Set(cfg.languages.map((l) => l.code));
 const seenCodes = new Set();
@@ -107,6 +142,15 @@ for (const [i, m] of (movies ?? []).entries()) {
   });
 }
 
+for (const lang of cfg.languages) {
+  const seenTitles = new Map();
+  for (const p of puzzles[lang.code]) {
+    const k = `${norm(p.title)}|${p.year}`;
+    if (seenTitles.has(k)) errors.push(`${lang.name}: "${p.title}" (${p.year}) is in the bank twice (${seenTitles.get(k)} and ${p.id})`);
+    else seenTitles.set(k, p.id);
+  }
+}
+
 /* ---------- Raw Wikidata lists + tiering → search index ---------- */
 
 const tiering = read("data/raw/tiering.csv") ?? [];
@@ -142,7 +186,29 @@ for (const lang of cfg.languages) {
   const rows = [...(raw ?? [])].sort(
     (x, y) => fameOf(y) - fameOf(x) || (Number(y.sitelinks) || 0) - (Number(x.sitelinks) || 0) || x.wikidata_id.localeCompare(y.wikidata_id),
   );
-  for (const r of rows) add(r.title_en, r.title_native, Number(r.year), fameOf(r));
+  // Wikidata sometimes holds a bare duplicate of a known film under a slightly
+  // different title ("Baahubali: The Conclusion" next to "Baahubali 2: The
+  // Conclusion"). A bare row (no article, no director) whose title matches a
+  // better-known film of the same year once numbers are ignored becomes a
+  // spelling of that film, so search doesn't list the film twice.
+  const stub = (r) => !r.enwiki_title && !r.directors;
+  const loose = (r) => {
+    const k = norm(String(r.title_en ?? "")).replace(/\d/g, "");
+    return k.length >= 4 ? `${k}|${r.year}` : null;
+  };
+  const known = new Map(); // loose key -> title of the better-known row
+  for (const r of rows) if (!stub(r) && loose(r) && !known.has(loose(r))) known.set(loose(r), r.title_en);
+  for (const r of rows) {
+    const twin = stub(r) && loose(r) ? known.get(loose(r)) : undefined;
+    if (twin && norm(twin) !== norm(r.title_en)) {
+      const entry = byKey.get(norm(twin));
+      if (entry) {
+        entry.a = Array.from(new Set([...entry.a, r.title_en]));
+        continue;
+      }
+    }
+    add(r.title_en, r.title_native, Number(r.year), fameOf(r));
+  }
   // Puzzle films are always present, with their aliases, but keep their normal
   // fame rank: pushing answers to the top of suggestions would give them away.
   for (const p of puzzles[lang.code]) {

@@ -8,7 +8,7 @@ import { loadState, saveState } from "@/lib/store";
 import { remember } from "@/lib/selection";
 import { Arrow, LangPicker, href, useSavedGame } from "./ui";
 import { useFilmLang } from "@/lib/lang";
-import { MG_KEY, SEEN_KEY } from "./MovieGuess";
+import { MG_KEY, SEEN_KEY, preferSolo } from "./MovieGuess";
 import { IM_KEY } from "./Imposter";
 
 function resumeLabel(key: string, raw: string | null): string | null {
@@ -268,8 +268,16 @@ function Taster({ lang }: { lang: Lang }) {
                 <button type="button" className="btn ghost" onClick={another}>
                   Another film
                 </button>
-                <a className="btn" href={href("movie-guess")} onClick={() => track("game_selected", { game: "movie_guess", resumed: false })}>
-                  Play a full game <Arrow />
+                <a
+                  className="btn"
+                  href={href("movie-guess")}
+                  onClick={() => {
+                    // Someone trying a clue is usually alone: open Movie Guess in solo mode.
+                    preferSolo();
+                    track("game_selected", { game: "movie_guess", resumed: false, mode: "solo" });
+                  }}
+                >
+                  Play solo <Arrow />
                 </a>
               </>
             ) : (

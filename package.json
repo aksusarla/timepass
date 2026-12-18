@@ -10,6 +10,8 @@
     "lint": "eslint",
     "test": "node --test src/lib/*.test.ts scripts/lib/*.test.mjs",
     "check:content": "node scripts/build-content.mjs",
+    "content:preview": "CONTENT_PREVIEW_PENDING=1 node scripts/build-content.mjs",
+    "dev:preview": "CONTENT_PREVIEW_PENDING=1 node scripts/build-content.mjs && next dev",
     "predev": "node scripts/build-content.mjs --quiet",
     "data:sync": "node scripts/sync-content.mjs",
     "data:db": "node --no-warnings scripts/content-db.mjs",

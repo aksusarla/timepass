@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearch, type Lang } from "@/content/movies";
 import { useFilmLang } from "@/lib/lang";
 import { normalizeTitle, pickImposterRound, shuffle } from "@/lib/game";
@@ -127,6 +127,12 @@ export default function Imposter() {
     });
   }
 
+  // Each pass-the-phone step starts at the top of the screen.
+  const step = `${phase.kind}:${"i" in phase ? phase.i : ""}:${"open" in phase ? phase.open : ""}`;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
+
   /* ----- Setup ----- */
   if (phase.kind === "setup") {
     const need = Math.max(0, 4 - players.length);
@@ -150,7 +156,7 @@ export default function Imposter() {
           title="How to play"
           steps={[
             "Pass the phone. Each player secretly types any well-known movie.",
-            "Everyone then holds the screen to see “your movie”. One player, the imposter, sees their own pick instead of the real one, and two of you will see your own pick.",
+            "Then each player holds the screen to see the round’s movie, which is one player’s pick. The imposter secretly sees their own pick instead. So if you see your own film, you might be the imposter, or it might just be your film.",
             "Go round twice, one word each about your movie. Then point at the imposter. If caught, they get one guess at the real movie.",
           ]}
         />
