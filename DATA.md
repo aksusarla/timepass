@@ -106,6 +106,14 @@ the Supabase dashboard; only the sync job holds the secret key.
   and fills `wikidata_id`, `title_native`, `source_url`, `aliases` where they are
   empty. Never touches storylines, facts or status; an empty cell means no change.
 
+**Check and play the waiting files first:** `npm run content:preview` loads
+`data/` plus every file in `supabase/imports` and `supabase/updates`, exactly as
+the two workflows would, and runs the usual checks (it also stops if the same
+film is in the bank twice). `npm run dev:preview` then opens the site with that
+bigger bank on your laptop. Pull request checks run the same preview, so a bad
+import file is caught before anyone runs the workflow. None of this changes the
+live site, which only gets what the daily sync brings into `data/`.
+
 ### One-time setup (owner, ~15 minutes)
 1. supabase.com → New project (region: **Mumbai, ap-south-1**). Save the database password.
 2. SQL Editor → New query → paste `supabase/schema.sql` → Run.

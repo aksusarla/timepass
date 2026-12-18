@@ -599,13 +599,10 @@ export function ShareCard({ text, roomId, analytics }: { text: string; roomId?: 
       <div className="row">
         <a
           className="btn"
-          href={`https://wa.me/?text=${encodeURIComponent(text)}`}
+          href={`https://wa.me/?text=${encodeURIComponent(message())}`}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(e) => {
-            sent("whatsapp");
-            e.currentTarget.href = `https://wa.me/?text=${encodeURIComponent(message())}`;
-          }}
+          onClick={() => sent("whatsapp")}
         >
           WhatsApp
         </a>

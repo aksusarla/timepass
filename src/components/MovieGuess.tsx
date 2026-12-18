@@ -21,7 +21,6 @@ const CLUES: { key: keyof Movie; label: string; pts: number }[] = [
 ];
 const CLUE_SECONDS = 20;
 const GRACE_SECONDS = 3;
-const UNDO_MS = 5000;
 
 type Pool = "te" | "ta" | "both";
 // autoNext: when a clue's timer runs out, open the next clue (or reveal) by
@@ -30,7 +29,8 @@ type Pool = "te" | "ta" | "both";
 // Missing in older saves = teams (PRD v0.3 tab, CR-6).
 type Mode = "teams" | "solo";
 // level: Data Team difficulty mix (missing in older saves = "mix").
-type Setup = { pool: Pool; rounds: 5 | 10; teams: string[]; autoNext?: boolean; mode?: Mode; level?: Level };
+// allFilms: also deal films the Data Team marked not family-safe (missing = family-safe only).
+type Setup = { pool: Pool; rounds: 5 | 10; teams: string[]; autoNext?: boolean; mode?: Mode; level?: Level; allFilms?: boolean };
 type RoundResult = { movieId: string; winner: string | null; points: number };
 type Award = { winner: string | null; points: number };
 
@@ -67,6 +67,13 @@ const INITIAL: MGState = {
 
 const SOLO = "You";
 
+/** Home's "Play solo" button: open the setup screen in solo mode, unless a game is under way. */
+export function preferSolo() {
+  const saved = loadState<MGState>(MG_KEY, INITIAL);
+  if (saved.phase === "playing") return;
+  saveState(MG_KEY, { ...saved, phase: "setup", setup: { ...saved.setup, mode: "solo" } });
+}
+
 const langsOf = (p: Pool): Lang[] => (p === "both" ? ["te", "ta"] : [p]);
 const poolLabel = (p: Pool) => (p === "both" ? "Telugu + Tamil" : LANGS.find((l) => l.code === p)!.name);
 
@@ -79,7 +86,9 @@ export default function MovieGuess() {
   // The search list (thousands of titles) is only needed for typed answers.
   const search = useSearch(solo && s.phase === "playing" ? langsOf(s.setup.pool) : []);
   const deck = pool ? s.deckIds.map((id) => findMovie(pool, id)).filter((m): m is Movie => !!m) : [];
-  const poolFor = (langs: Lang[]) => (pool ?? []).filter((m) => langs.includes(m.lang));
+  // Family-safe by default: films marked not family-safe only come up when the host allows them.
+  const poolFor = (langs: Lang[], setup: Setup = s.setup) =>
+    (pool ?? []).filter((m) => langs.includes(m.lang) && (m.familySafe || setup.allFilms === true));
   useWakeLock(s.phase === "playing");
   const players = solo ? [SOLO] : s.setup.teams;
 
@@ -98,7 +107,7 @@ export default function MovieGuess() {
     unlockAudio();
     // Random films this device has not played yet (see src/lib/selection.ts).
     const seen = loadState<string[]>(SEEN_KEY, []);
-    const deckIds = pickByLevel(poolFor(langsOf(setup.pool)), setup.rounds, setup.level ?? "mix", seen).map((m) => m.id);
+    const deckIds = pickByLevel(poolFor(langsOf(setup.pool), setup), setup.rounds, setup.level ?? "mix", seen).map((m) => m.id);
     saveState(SEEN_KEY, remember(seen, deckIds));
     const roomId = fresh || !s.roomId ? newRoomId() : s.roomId;
     const t = nowMs();
@@ -123,12 +132,19 @@ export default function MovieGuess() {
     score: s.results.filter((r) => r.winner === name).reduce((a, r) => a + r.points, 0),
   }));
 
+  // Each new screen (game start, next round, final scores) starts at the top,
+  // so the host never lands halfway down the clues on a phone.
+  const screen = `${s.phase}:${s.results.length}`;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [screen]);
+
   if (!pool) return <div className="loading" role="status">Loading films…</div>;
 
   if (s.phase === "setup" || deck.length === 0) {
     // The language comes from the site-wide choice (home page or the picker on this screen).
     const setup = { ...s.setup, pool: filmLang };
-    const films = poolFor(langsOf(filmLang));
+    const films = poolFor(langsOf(filmLang), setup);
     const byLevel = { easy: 0, medium: 0, hard: 0 };
     for (const m of films) byLevel[m.difficulty === 3 ? "hard" : m.difficulty === 2 ? "medium" : "easy"]++;
     return <SetupScreen setup={setup} poolSize={films.length} byLevel={byLevel} setSetup={(next) => setS({ ...s, setup: next })} onStart={start} />;
@@ -227,6 +243,14 @@ function SetupScreen({
 }) {
   const rounds = Math.min(setup.rounds, poolSize) as 5 | 10;
   const solo = setup.mode === "solo";
+  // Only offer a difficulty choice once there are films beyond the big hits,
+  // and only count the levels that have films in them.
+  const tougher = byLevel.medium + byLevel.hard;
+  const level: Level = tougher > 0 ? (setup.level ?? "mix") : "easy";
+  const tierLine = (["easy", "medium", "hard"] as const)
+    .filter((k) => byLevel[k] > 0)
+    .map((k) => `${byLevel[k]} ${k}`)
+    .join(" · ");
   return (
     <div className="rise setup">
       <div className="screen-head">
@@ -246,27 +270,29 @@ function SetupScreen({
         <LangPicker value={setup.pool} />
       </div>
 
-      <div className="stack">
-        <span className="label">How hard</span>
-        <Seg<Level>
-          label="How hard"
-          value={setup.level ?? "mix"}
-          onChange={(level) => setSetup({ ...setup, level })}
-          options={[
-            { value: "easy", label: "Easy" },
-            { value: "mix", label: "Mixed" },
-            { value: "hard", label: "Hard" },
-          ]}
-        />
-        <p className="muted small">
-          {(setup.level ?? "mix") === "mix"
-            ? "Starts with hits, ends with tougher films."
-            : setup.level === "hard"
-              ? `Lesser-known films first${byLevel.hard < 5 ? " (more are being added)" : ""}.`
-              : "Big hits everyone knows."}{" "}
-          {byLevel.easy} easy · {byLevel.medium} medium · {byLevel.hard} hard
-        </p>
-      </div>
+      {tougher > 0 && (
+        <div className="stack">
+          <span className="label">How hard</span>
+          <Seg<Level>
+            label="How hard"
+            value={level}
+            onChange={(next) => setSetup({ ...setup, level: next })}
+            options={[
+              { value: "easy", label: "Easy" },
+              { value: "mix", label: "Mixed" },
+              { value: "hard", label: "Hard" },
+            ]}
+          />
+          <p className="muted small">
+            {level === "mix"
+              ? "Starts with hits, ends with tougher films."
+              : level === "hard"
+                ? "Lesser-known films first."
+                : "Big hits everyone knows."}{" "}
+            {tierLine}
+          </p>
+        </div>
+      )}
 
       <div className="stack">
         <span className="label">Play as</span>
@@ -304,11 +330,11 @@ function SetupScreen({
       )}
 
       <div className="panel stack">
-        <button className="btn block xl" onClick={() => onStart({ ...setup, rounds })}>
+        <button className="btn block xl" onClick={() => onStart({ ...setup, rounds, level })}>
           Start game
         </button>
         <p className="summary">
-          {solo ? "Solo" : `${setup.teams.length} teams`} · {rounds} rounds · {poolLabel(setup.pool)} films · {({ easy: "easy", mix: "mixed", hard: "hard", medium: "medium" } as const)[setup.level ?? "mix"]}
+          {solo ? "Solo" : `${setup.teams.length} teams`} · {rounds} rounds · {poolLabel(setup.pool)} films{tougher > 0 ? ` · ${({ easy: "easy", mix: "mixed", hard: "hard", medium: "medium" } as const)[level]}` : ""}
         </p>
       </div>
 
@@ -342,6 +368,18 @@ function SetupScreen({
               options={[
                 { value: "auto", label: "Next clue by itself" },
                 { value: "host", label: "Host decides" },
+              ]}
+            />
+          </div>
+          <div className="stack">
+            <span className="label">Which films</span>
+            <Seg<"family" | "all">
+              label="Which films"
+              value={setup.allFilms ? "all" : "family"}
+              onChange={(v) => setSetup({ ...setup, allFilms: v === "all" })}
+              options={[
+                { value: "family", label: "Family-safe only" },
+                { value: "all", label: "All films" },
               ]}
             />
           </div>
@@ -475,11 +513,8 @@ function Round({
   const lang = LANGS.find((l) => l.code === movie.lang)!;
   const revealed = award !== null;
 
-  useEffect(() => {
-    if (!undoable) return;
-    const t = setTimeout(() => setUndoable(false), UNDO_MS);
-    return () => clearTimeout(t);
-  }, [undoable]);
+  // Undo stays until Next round, so a host who checks the rules or taps
+  // End game and then Keep playing can still fix a mis-tap.
   useEffect(() => () => stopSpeaking(), []);
 
   function give(winner: string | null) {

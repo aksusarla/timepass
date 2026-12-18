@@ -2,6 +2,9 @@
    tokens.css: change the look there, not here. */
 
 * { box-sizing: border-box; }
+/* The full-width section rules on the home page use 100vw, which is wider than the
+   page when a scrollbar shows. Clip them so the page never scrolls sideways. */
+html, body { overflow-x: clip; }
 body {
   margin: 0;
   background: var(--bg); color: var(--fg); font-family: var(--font); font-size: var(--step-1); line-height: 1.55;
